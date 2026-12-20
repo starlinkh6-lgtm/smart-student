@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>QA</title>
+<style>body{font:14px system-ui;margin:8px}#fr{display:flex;gap:8px}iframe{width:390px;height:720px;border:2px solid #888;border-radius:8px}pre{white-space:pre-wrap;background:#111;color:#0f0;padding:8px;direction:ltr;text-align:left}</style></head>
+<body><h3 id="sum">RUNNING…</h3><pre id="out"></pre><div id="fr"></div>
+<script>
+const out = document.getElementById("out"), sum = document.getElementById("sum");
+const R = []; const log = (name, ok, d) => { R.push([name, ok]); out.textContent += (ok ? "PASS " : "FAIL ") + name + (d ? "  — " + d : "") + "\n"; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function until(fn, ms = 20000, step = 250) { const t0 = Date.now(); let last; while (Date.now() - t0 < ms) { try { last = fn(); if (last) return last; } catch (e) { last = e; } await sleep(step); } throw new Error("timeout" + (last instanceof Error ? ": " + last.message : "")); }
+async function step(name, fn) { try { const d = await fn(); log(name, true, d || ""); return true; } catch (e) { log(name, false, String(e && e.message || e)); return false; } }
+const run = "qa" + Date.now().toString(36);
+function mkFrame(tag) { return new Promise(res => { const f = document.createElement("iframe"); f.src = "index.html?sp=" + run + tag; f.onload = () => res(f); document.getElementById("fr").appendChild(f); }); }
+const W = f => f.contentWindow, D = f => f.contentDocument, S = f => f.contentWindow.SOCIAL;
+const q = (f, s) => D(f).querySelector(s);
+const go = (f, h) => { W(f).location.hash = h; };
+function fakeMic(f, hz) {
+  const w = W(f);
+  w.navigator.mediaDevices.getUserMedia = async () => { const ac = new w.AudioContext(); const o = ac.createOscillator(); o.frequency.value = hz; const g = ac.createGain(); g.gain.value = .3; const d = ac.createMediaStreamDestination(); o.connect(g); g.connect(d); o.start(); ac.resume().catch(() => {}); return d.stream; };
+}
+async function bytesIn(pc) { let b = 0; (await pc.getStats()).forEach(r => { if (r.type === "inbound-rtp" && r.kind === "audio") b += r.bytesReceived || 0; }); return b; }
+function setOnline(f, on) { Object.defineProperty(W(f).navigator, "onLine", {get: () => on, configurable: true}); W(f).dispatchEvent(new Event(on ? "online" : "offline")); }
+
+(async () => {
+  const A = await mkFrame("a"), B = await mkFrame("b");
+  const ready = async f => { await until(() => W(f).APP && q(f, "main h1"), 30000); await sleep(800); go(f, "team"); await until(() => S(f) && q(f, "main h1") && q(f, "main h1").textContent.includes("👋") || (S(f) && S(f).state !== "off" && W(f).location.hash === "#team"), 30000); };
+  await ready(A); await ready(B);
+  for (const [f, nm] of [[A, "فحص أحمد"], [B, "فحص علي"]]) {
+    const who = nm.split(" ")[1];
+    await step(who + ": connects to server (anonymous sign-in)", async () => { const st = await until(() => ["needname", "ready", "error"].includes(S(f).state) && S(f).state, 25000); if (st === "error") throw new Error(S(f).err); return "state=" + st; });
+    await step(who + ": registers name and gets 6-digit ID", async () => {
+      await until(() => q(f, "#sc-name")); q(f, "#sc-name").value = nm; q(f, "#sc-reg").requestSubmit();
+      await until(() => S(f).state === "ready" && S(f).profile && /^\d{6}$/.test(S(f).profile.code));
+      await until(() => q(f, ".sc-id .code") && q(f, ".sc-id .code").textContent === S(f).profile.code);
+      return "ID " + S(f).profile.code;
+    });
+  }
+  const codeA = S(A).profile.code, codeB = S(B).profile.code;
+  await step("IDs are different", async () => { if (codeA === codeB) throw new Error("same"); });
+  await step("Own ID is refused", async () => { q(B, "#sc-code").value = codeB; q(B, "#sc-add").requestSubmit(); await sleep(800); if (S(B).links.length) throw new Error("link created"); });
+  await step("Unknown ID is refused", async () => { q(B, "#sc-code").value = codeA === "999999" ? "999998" : "999999"; q(B, "#sc-add").requestSubmit(); await sleep(1500); if (S(B).links.length) throw new Error("link created"); });
+  await step("علي adds أحمد by ID (friend request sent)", async () => { q(B, "#sc-code").value = codeA; q(B, "#sc-add").requestSubmit(); await until(() => S(B).links.find(l => l.status === "pending" && l.to === S(A).me)); });
+  await step("أحمد gets the request notification", async () => { const b = await until(() => q(A, "#sc-ban")); return b.textContent.slice(0, 60); });
+  await step("أحمد sees request with accept button, and accepts", async () => {
+    const btn = await until(() => [...D(A).querySelectorAll("#sc-req button")].find(b => b.textContent === "قبول"));
+    if (!q(A, "#sc-req").textContent.includes("فحص علي")) throw new Error("name missing: " + q(A, "#sc-req").textContent);
+    btn.click(); await until(() => S(A).links.find(l => l.status === "accepted"));
+  });
+  await step("Both see each other in friends list", async () => {
+    await until(() => q(B, "#sc-friends") && q(B, "#sc-friends").textContent.includes("فحص أحمد") && q(B, "#sc-friends").textContent.includes(codeA));
+    await until(() => q(A, "#sc-friends") && q(A, "#sc-friends").textContent.includes("فحص علي"));
+  });
+  const dm = await until(() => S(A).chats.find(c => c.type === "dm")).then(c => c.id).catch(() => null);
+  await step("Private chat created", async () => { if (!dm) throw new Error("no dm"); await until(() => S(B).chats.find(c => c.id === dm)); return dm; });
+  await step("علي opens chat with 'راسله' and sends a message", async () => {
+    [...D(B).querySelectorAll("#sc-friends button")].find(b => b.textContent.includes("راسله")).click();
+    await until(() => W(B).location.hash === "#chat-" + dm && q(B, "#sc-form"));
+    q(B, "#sc-text").value = "هلو أحمد، رسالة فحص 1"; q(B, "#sc-form").requestSubmit();
+    await until(() => q(B, "#sc-msgs").textContent.includes("رسالة فحص 1"));
+  });
+  await step("أحمد gets a new-message notification + unread mark", async () => {
+    const b = await until(() => q(A, "#sc-ban") && q(A, "#sc-ban").textContent.includes("رسالة فحص 1") && q(A, "#sc-ban"));
+    await until(() => q(A, "#sc-chats .sc-badge")); return b.textContent.slice(0, 50);
+  });
+  await step("أحمد opens chat, sees message, replies; علي receives it", async () => {
+    go(A, "chat-" + dm); await until(() => q(A, "#sc-msgs") && q(A, "#sc-msgs").textContent.includes("رسالة فحص 1"));
+    q(A, "#sc-text").value = "هلو علي، وصلت ✅"; q(A, "#sc-form").requestSubmit();
+    await until(() => q(B, "#sc-msgs").textContent.includes("وصلت ✅"));
+  });
+  await step("Chat header shows friend name", async () => { await until(() => q(B, "#sc-head").textContent.includes("فحص أحمد")); });
+  await step("Lesson invite: علي invites to a lesson, أحمد gets 'ادخل الدرس'", async () => {
+    q(B, '[data-sc="lopen"]').click(); await until(() => !q(B, "#sc-lpick").hidden);
+    const sel = q(B, "#sc-lsel"); if (!sel.options.length) throw new Error("no lessons"); sel.selectedIndex = 3;
+    const lid = sel.value; q(B, '[data-sc="sendlesson"]').click();
+    const a = await until(() => [...D(A).querySelectorAll("#sc-msgs a")].find(x => x.getAttribute("href") === "#l-" + lid));
+    return a.textContent + " → " + lid;
+  });
+  await step("Lesson link opens the lesson", async () => {
+    const a = [...D(A).querySelectorAll("#sc-msgs a")].find(x => (x.getAttribute("href") || "").startsWith("#l-"));
+    const h = a.getAttribute("href"); a.click(); await until(() => W(A).location.hash === h && D(A).querySelector("main h1")); go(A, "chat-" + dm); await until(() => q(A, "#sc-msgs"));
+    return h;
+  });
+  let gid = null;
+  await step("أحمد creates a group with علي", async () => {
+    go(A, "team-group"); const cb = await until(() => q(A, "#sc-gpick input[type=checkbox]")); cb.checked = true;
+    q(A, "#sc-gname").value = "فريق الفحص"; q(A, '[data-sc="mkgroup"]').click();
+    await until(() => W(A).location.hash.startsWith("#chat-g_")); gid = W(A).location.hash.slice(6);
+    await until(() => S(B).chats.find(c => c.id === gid)); return gid;
+  });
+  await step("Group chat: علي sends, أحمد sees it with sender name", async () => {
+    go(B, "chat-" + gid); await until(() => q(B, "#sc-form") && q(B, "#sc-head").textContent.includes("فريق الفحص"));
+    q(B, "#sc-text").value = "رسالة للمجموعة 👥"; q(B, "#sc-form").requestSubmit();
+    await until(() => { const m = q(A, "#sc-msgs"); return m && m.textContent.includes("رسالة للمجموعة") && m.textContent.includes("فحص علي"); });
+  });
+  await step("Group shows in chats list", async () => { go(B, "team"); await until(() => q(B, "#sc-chats") && q(B, "#sc-chats").textContent.includes("فريق الفحص")); });
+
+  // ---- voice call ----
+  fakeMic(A, 440); fakeMic(B, 660);
+  go(A, "chat-" + dm); await until(() => q(A, ".sc-call"));
+  await step("أحمد starts a voice call", async () => { q(A, ".sc-call").click(); await until(() => S(A).call && q(A, "#sc-callui")); });
+  await step("علي's phone rings (join banner)", async () => { const b = await until(() => q(B, "#sc-ban") && [...q(B, "#sc-ban").querySelectorAll("button")].find(x => x.textContent === "انضم"), 20000); b.click(); });
+  await step("Call connects both ways (WebRTC)", async () => {
+    await until(() => S(B).call && S(B).call.peers[S(A).me] && S(B).call.peers[S(A).me].pc.connectionState === "connected", 30000);
+    await until(() => S(A).call.peers[S(B).me] && S(A).call.peers[S(B).me].pc.connectionState === "connected", 15000);
+    return "connected";
+  });
+  await step("Audio actually flows both ways", async () => {
+    await sleep(3000);
+    const a = await bytesIn(S(A).call.peers[S(B).me].pc), b = await bytesIn(S(B).call.peers[S(A).me].pc);
+    if (!(a > 1000 && b > 1000)) throw new Error("bytes A=" + a + " B=" + b); return "bytes in: أحمد " + a + ", علي " + b;
+  });
+  await step("Call screen shows 'متصل' and timer runs", async () => { await until(() => q(B, "#sc-ppl").textContent.includes("متصل")); const t1 = q(B, "#sc-ctime").textContent; await sleep(1500); if (q(B, "#sc-ctime").textContent === t1) throw new Error("timer stuck"); return t1 + "→" + q(B, "#sc-ctime").textContent; });
+  await step("Mute button works", async () => { q(A, "#sc-mute").click(); const tr = S(A).call.stream.getAudioTracks()[0]; if (tr.enabled) throw new Error("still on"); q(A, "#sc-mute").click(); if (!tr.enabled) throw new Error("unmute failed"); });
+  await step("Minimize and restore call screen", async () => { q(A, "#sc-min").click(); await until(() => q(A, "#sc-mini")); q(A, "#sc-mini").click(); await until(() => q(A, "#sc-callui").style.display === ""); });
+  await step("Chat list shows 'مكالمة شغالة'", async () => { await until(() => q(B, "#sc-chats") && q(B, "#sc-chats").textContent.includes("مكالمة شغالة")); });
+  await step("أحمد hangs up; علي sees him leave", async () => { q(A, "#sc-end").click(); await until(() => !S(A).call && !q(A, "#sc-callui")); await until(() => !S(B).call.peers[S(A).me], 15000); });
+  await step("علي hangs up; call is fully closed", async () => { q(B, "#sc-end").click(); await until(() => !S(B).call); await until(() => { const c = S(A).calls[dm]; return c && Object.keys(c.in || {}).length === 0; }, 10000); });
+  await step("Group call with rejoin works", async () => {
+    go(A, "chat-" + gid); await until(() => q(A, ".sc-call")); q(A, ".sc-call").click(); await until(() => S(A).call);
+    const b = await until(() => q(B, "#sc-ban") && [...q(B, "#sc-ban").querySelectorAll("button")].find(x => x.textContent === "انضم"), 20000); b.click();
+    await until(() => S(A).call.peers[S(B).me] && S(A).call.peers[S(B).me].pc.connectionState === "connected", 30000);
+    q(B, "#sc-end").click(); q(A, "#sc-end").click(); await until(() => !S(A).call && !S(B).call); return "connected + closed";
+  });
+
+  // ---- offline ----
+  await step("No internet → chat page says it needs internet", async () => {
+    go(B, "team"); await until(() => q(B, "#sc-friends")); setOnline(B, false); W(B).APP.render();
+    await until(() => D(B).querySelector("main").textContent.includes("التواصل يحتاج نت"));
+  });
+  await step("No internet → call refused", async () => { go(B, "chat-" + dm); await sleep(500); const before = !!S(B).call; const btn = q(B, ".sc-call"); if (btn) btn.click(); await sleep(800); if (S(B).call || before) throw new Error("call started offline"); });
+  await step("Internet back → works again", async () => { setOnline(B, true); go(B, "team"); W(B).APP.render(); await until(() => q(B, "#sc-friends") && q(B, "#sc-friends").textContent.includes("فحص أحمد")); });
+  await step("Account survives reopening the app (same ID)", async () => {
+    W(A).location.reload(); await sleep(1500); await ready(A);
+    await until(() => S(A) && S(A).state === "ready" && S(A).profile && S(A).profile.code === codeA, 25000); return codeA;
+  });
+  await step("Messages still there after reopening", async () => { go(A, "chat-" + dm); await until(() => q(A, "#sc-msgs") && q(A, "#sc-msgs").textContent.includes("وصلت ✅")); });
+
+  const pass = R.filter(r => r[1]).length; sum.textContent = "RESULT: " + pass + "/" + R.length + " PASS";
+  document.title = "DONE " + pass + "/" + R.length;
+})().catch(e => { out.textContent += "CRASH " + e.message + "\n"; sum.textContent = "CRASH"; });
+</script></body></html>

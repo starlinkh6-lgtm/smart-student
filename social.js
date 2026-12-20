@@ -5,7 +5,8 @@
   const S = window.SOCIAL = {state: "off", me: null, profile: null, users: {}, links: [], chats: [], msgs: {}, calls: {}, call: null};
   const q = s => document.querySelector(s);
   const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-  const ls = {get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }};
+  const NS = (new URLSearchParams(location.search).get("sp") || "").replace(/[^a-zA-Z0-9]/g, "").slice(0, 24), LP = NS ? NS + ":" : "";
+  const ls = {get: (k, d) => { try { const v = localStorage.getItem(LP + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set: (k, v) => { try { localStorage.setItem(LP + k, JSON.stringify(v)); } catch (e) {} }};
   const hhmm = t => { try { return new Date(t).toLocaleTimeString("ar-IQ", {hour: "numeric", minute: "2-digit"}); } catch (e) { return ""; } };
   const dayLbl = t => { const d = new Date(t), n = new Date(); return d.toDateString() === n.toDateString() ? hhmm(t) : d.toLocaleDateString("ar-IQ", {day: "numeric", month: "short"}); };
   const route = () => location.hash.slice(1);
@@ -77,8 +78,9 @@
     if (S.state === "loading" || S.state === "ready" || S.state === "needname") return;
     S.state = "loading"; refresh();
     try {
-      if (!firebase.apps.length) firebase.initializeApp(CFG);
-      auth = firebase.auth(); db = firebase.firestore(); FV = firebase.firestore.FieldValue;
+      const an = NS ? "sp_" + NS : "[DEFAULT]";
+      const app = firebase.apps.find(a => a.name === an) || (NS ? firebase.initializeApp(CFG, an) : firebase.initializeApp(CFG));
+      auth = app.auth(); db = app.firestore(); FV = firebase.firestore.FieldValue;
       try { await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL); } catch (e) {}
       if (!auth.currentUser) await new Promise(r => { const u = auth.onAuthStateChanged(x => { u(); r(x); }); setTimeout(r, 6000); });
       if (!auth.currentUser) await auth.signInAnonymously();
