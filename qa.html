@@ -18,6 +18,9 @@ function fakeMic(f, hz) {
   w.navigator.mediaDevices.getUserMedia = async () => { const ac = new w.AudioContext(); const o = ac.createOscillator(); o.frequency.value = hz; const g = ac.createGain(); g.gain.value = .3; const d = ac.createMediaStreamDestination(); o.connect(g); g.connect(d); o.start(); ac.resume().catch(() => {}); return d.stream; };
 }
 async function bytesIn(pc) { let b = 0; (await pc.getStats()).forEach(r => { if (r.type === "inbound-rtp" && r.kind === "audio") b += r.bytesReceived || 0; }); return b; }
+const warns = [];
+function capWarn(f, tag) { const w = W(f); ["warn", "error"].forEach(k => { const o = w.console[k].bind(w.console); w.console[k] = (...a) => { warns.push(tag + " " + k + ": " + a.map(x => String(x && (x.code || x.message) || x)).join(" ").slice(0, 200)); o(...a); }; }); }
+async function diag(f, other) { const c = S(f).call; if (!c) return "no call"; const p = c.peers[S(other).me]; if (!p) return "no peer (peers=" + Object.keys(c.peers).length + ")"; const pc = p.pc; const cands = []; (await pc.getStats()).forEach(r => { if (r.type === "local-candidate" || r.type === "remote-candidate") cands.push(r.type[0] + ":" + r.candidateType + "/" + r.protocol + "/" + (r.address || r.ip || "?")); }); return "sig=" + pc.signalingState + " ice=" + pc.iceConnectionState + " gather=" + pc.iceGatheringState + " conn=" + pc.connectionState + " L=" + !!pc.localDescription + " R=" + !!pc.remoteDescription + " cands=[" + cands.join(",") + "]"; }
 function setOnline(f, on) { Object.defineProperty(W(f).navigator, "onLine", {get: () => on, configurable: true}); W(f).dispatchEvent(new Event(on ? "online" : "offline")); }
 
 (async () => {
@@ -26,6 +29,7 @@ function setOnline(f, on) { Object.defineProperty(W(f).navigator, "onLine", {get
   for (const f of ["index.html", "social.js", "app.js", "config.js", "splash.js"]) await fetch(f, {cache: "reload"});
   const sj = await (await fetch("social.js")).text(); out.textContent += "social.js test-profile support: " + sj.includes("sp_") + "\n";
   const A = await mkFrame("a"), B = await mkFrame("b");
+  capWarn(A, "A"); capWarn(B, "B");
   const ready = async f => { await until(() => W(f).APP && q(f, "main h1"), 30000); await sleep(800); go(f, "team"); await until(() => S(f) && q(f, "main h1") && q(f, "main h1").textContent.includes("👋") || (S(f) && S(f).state !== "off" && W(f).location.hash === "#team"), 30000); };
   await ready(A); await ready(B);
   for (const [f, nm] of [[A, "فحص أحمد"], [B, "فحص علي"]]) {
@@ -107,6 +111,7 @@ function setOnline(f, on) { Object.defineProperty(W(f).navigator, "onLine", {get
     await until(() => S(A).call.peers[S(B).me] && S(A).call.peers[S(B).me].pc.connectionState === "connected", 15000);
     return "connected";
   });
+  out.textContent += "DIAG A: " + await diag(A, B) + "\nDIAG B: " + await diag(B, A) + "\n";
   await step("Audio actually flows both ways", async () => {
     await sleep(3000);
     const a = await bytesIn(S(A).call.peers[S(B).me].pc), b = await bytesIn(S(B).call.peers[S(A).me].pc);
@@ -121,8 +126,8 @@ function setOnline(f, on) { Object.defineProperty(W(f).navigator, "onLine", {get
   await step("Group call with rejoin works", async () => {
     go(A, "chat-" + gid); await until(() => q(A, ".sc-call")); q(A, ".sc-call").click(); await until(() => S(A).call);
     const b = await until(() => q(B, "#sc-ban") && [...q(B, "#sc-ban").querySelectorAll("button")].find(x => x.textContent === "انضم"), 20000); b.click();
-    await until(() => S(A).call.peers[S(B).me] && S(A).call.peers[S(B).me].pc.connectionState === "connected", 30000);
-    q(B, "#sc-end").click(); q(A, "#sc-end").click(); await until(() => !S(A).call && !S(B).call); return "connected + closed";
+    try { await until(() => S(A).call.peers[S(B).me] && S(A).call.peers[S(B).me].pc.connectionState === "connected", 30000); }
+    finally { out.textContent += "DIAG group A: " + await diag(A, B) + "\n"; q(B, "#sc-end") && q(B, "#sc-end").click(); q(A, "#sc-end") && q(A, "#sc-end").click(); } await until(() => !S(A).call && !S(B).call); return "connected + closed";
   });
 
   // ---- offline ----
@@ -138,6 +143,7 @@ function setOnline(f, on) { Object.defineProperty(W(f).navigator, "onLine", {get
   });
   await step("Messages still there after reopening", async () => { go(A, "chat-" + dm); await until(() => q(A, "#sc-msgs") && q(A, "#sc-msgs").textContent.includes("وصلت ✅")); });
 
+  out.textContent += "CALLDOC A-view: " + JSON.stringify(S(A).calls[dm] && S(A).calls[dm].in) + " B-view: " + JSON.stringify(S(B).calls[dm] && S(B).calls[dm].in) + "\nWARNS:\n" + warns.slice(0, 40).join("\n") + "\n";
   const pass = R.filter(r => r[1]).length; sum.textContent = "RESULT: " + pass + "/" + R.length + " PASS";
   document.title = "DONE " + pass + "/" + R.length;
 })().catch(e => { out.textContent += "CRASH " + e.message + "\n"; sum.textContent = "CRASH"; });
