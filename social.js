@@ -397,6 +397,17 @@
 
   /* ======================= المكالمات الصوتية ======================= */
   const ICE = [{urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"]}].concat((CFG && CFG.turn) || []);
+  let iceCache = null, iceAt = 0;
+  async function iceServers() {
+    if (!CFG || !CFG.turnUrl) return ICE;
+    if (iceCache && Date.now() - iceAt < 6e5) return iceCache;
+    try {
+      const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 4000);
+      const r = await fetch(CFG.turnUrl, {signal: ctl.signal}); clearTimeout(tm);
+      const j = await r.json(); if (Array.isArray(j) && j.length) { iceCache = ICE.concat(j); iceAt = Date.now(); return iceCache; }
+    } catch (e) { console.warn("turn", e); }
+    return ICE;
+  }
   function ring(c) {
     const who = live(c).filter(u => u !== S.me); const chat = S.chats.find(x => x.id === c.id);
     let b = q("#sc-ban"); if (b) b.remove();
@@ -424,7 +435,8 @@
     try { stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}, video: false}); }
     catch (e) { toast("لازم تسمح للتطبيق يستخدم المايك حتى تتصل"); return; }
     actx();
-    const call = S.call = {cid, chat, stream, peers: {}, muted: false, started: Date.now(), unsub: [], levels: {}};
+    const ice = await iceServers();
+    const call = S.call = {cid, chat, stream, ice, peers: {}, muted: false, started: Date.now(), unsub: [], levels: {}};
     const ref = db.collection("calls").doc(cid);
     call.ref = ref;
     const others = live(S.calls[cid]).filter(u => u !== S.me);
@@ -464,7 +476,7 @@
   function connect(uid, offerer) {
     const call = S.call; if (!call) return null;
     if (call.peers[uid]) { try { call.peers[uid].pc.close(); } catch (e) {} call.peers[uid].audio && call.peers[uid].audio.remove(); }
-    const pc = new RTCPeerConnection({iceServers: ICE});
+    const pc = new RTCPeerConnection({iceServers: call.ice || ICE});
     const p = call.peers[uid] = {pc, q: [], audio: null, state: "يتصل…"};
     call.stream.getTracks().forEach(t => pc.addTrack(t, call.stream));
     pc.onicecandidate = e => { if (e.candidate) sig(uid, {type: "ice", cand: JSON.stringify(e.candidate)}); };
