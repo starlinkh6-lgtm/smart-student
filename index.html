@@ -144,6 +144,6 @@ mark{background:color-mix(in srgb,#ffb400 45%,transparent);color:inherit;border-
 <script src="lib/firebase-firestore-compat.js"></script>
 <script src="config.js"></script>
 <script src="social.js"></script>
-<script>if("serviceWorker" in navigator && !window.Android && (location.protocol==="https:"||location.hostname==="localhost")) addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));</script>
+<script>if("serviceWorker" in navigator && !window.Android && (location.protocol==="https:"||location.hostname==="localhost")) {const hadSW=!!navigator.serviceWorker.controller;let rl=false;navigator.serviceWorker.addEventListener("controllerchange",()=>{if(hadSW&&!rl){rl=true;location.reload();}});addEventListener("load",()=>navigator.serviceWorker.register("sw.js").then(r=>r.update()).catch(()=>{}));}</script>
 </body>
 </html>
