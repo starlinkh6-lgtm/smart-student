@@ -21,6 +21,10 @@ async function bytesIn(pc) { let b = 0; (await pc.getStats()).forEach(r => { if 
 function setOnline(f, on) { Object.defineProperty(W(f).navigator, "onLine", {get: () => on, configurable: true}); W(f).dispatchEvent(new Event(on ? "online" : "offline")); }
 
 (async () => {
+  if (navigator.serviceWorker) { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); }
+  if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+  for (const f of ["index.html", "social.js", "app.js", "config.js", "splash.js"]) await fetch(f, {cache: "reload"});
+  const sj = await (await fetch("social.js")).text(); out.textContent += "social.js test-profile support: " + sj.includes("sp_") + "\n";
   const A = await mkFrame("a"), B = await mkFrame("b");
   const ready = async f => { await until(() => W(f).APP && q(f, "main h1"), 30000); await sleep(800); go(f, "team"); await until(() => S(f) && q(f, "main h1") && q(f, "main h1").textContent.includes("👋") || (S(f) && S(f).state !== "off" && W(f).location.hash === "#team"), 30000); };
   await ready(A); await ready(B);
