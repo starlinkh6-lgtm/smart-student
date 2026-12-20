@@ -1,0 +1,1 @@
+(window.PAGES||(window.PAGES={}))["mp-c6"]={"66":"img/mp/66.webp","67":"img/mp/67.webp","68":"img/mp/68.webp","69":"img/mp/69.webp","70":"img/mp/70.webp","71":"img/mp/71.webp","72":"img/mp/72.webp","73":"img/mp/73.webp"};
